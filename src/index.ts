@@ -1,24 +1,11 @@
 #!/usr/bin/env node
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import {
+  CallToolRequestSchema,
+  ListToolsRequestSchema,
+} from '@modelcontextprotocol/sdk/types.js';
 import axios from 'axios';
-import { createInterface } from 'readline';
-
-interface JsonRpcRequest {
-  jsonrpc: '2.0';
-  id: string | number;
-  method: string;
-  params?: any;
-}
-
-interface JsonRpcResponse {
-  jsonrpc: '2.0';
-  id: string | number;
-  result?: any;
-  error?: {
-    code: number;
-    message: string;
-    data?: any;
-  };
-}
 
 interface WordPressError {
   message: string;
@@ -43,6 +30,18 @@ const isAxiosError = (error: unknown): error is AxiosError => {
 const DEFAULT_SITE_URL = process.env.WORDPRESS_SITE_URL || '';
 const DEFAULT_USERNAME = process.env.WORDPRESS_USERNAME || '';
 const DEFAULT_PASSWORD = process.env.WORDPRESS_PASSWORD || '';
+
+const server = new Server(
+  {
+    name: 'wordpress-server',
+    version: '1.0.0',
+  },
+  {
+    capabilities: {
+      tools: {},
+    },
+  }
+);
 
 async function handleWordPressRequest(method: string, params: any): Promise<any> {
   try {
@@ -112,54 +111,153 @@ async function handleWordPressRequest(method: string, params: any): Promise<any>
   }
 }
 
-const rl = createInterface({
-  input: process.stdin,
-  output: process.stdout,
-  terminal: false,
+// List available tools
+server.setRequestHandler(ListToolsRequestSchema, async () => {
+  return {
+    tools: [
+      {
+        name: 'create_post',
+        description: 'Create a new WordPress post',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            siteUrl: {
+              type: 'string',
+              description: 'WordPress site URL (optional if set in environment)',
+            },
+            username: {
+              type: 'string',
+              description: 'WordPress username (optional if set in environment)',
+            },
+            password: {
+              type: 'string',
+              description: 'WordPress application password (optional if set in environment)',
+            },
+            title: {
+              type: 'string',
+              description: 'Post title',
+            },
+            content: {
+              type: 'string',
+              description: 'Post content',
+            },
+            status: {
+              type: 'string',
+              enum: ['draft', 'publish', 'private'],
+              description: 'Post status (default: draft)',
+            },
+          },
+          required: ['title', 'content'],
+        },
+      },
+      {
+        name: 'get_posts',
+        description: 'Retrieve WordPress posts',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            siteUrl: {
+              type: 'string',
+              description: 'WordPress site URL (optional if set in environment)',
+            },
+            username: {
+              type: 'string',
+              description: 'WordPress username (optional if set in environment)',
+            },
+            password: {
+              type: 'string',
+              description: 'WordPress application password (optional if set in environment)',
+            },
+            perPage: {
+              type: 'number',
+              description: 'Number of posts per page (default: 10)',
+            },
+            page: {
+              type: 'number',
+              description: 'Page number (default: 1)',
+            },
+          },
+          required: [],
+        },
+      },
+      {
+        name: 'update_post',
+        description: 'Update an existing WordPress post',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            siteUrl: {
+              type: 'string',
+              description: 'WordPress site URL (optional if set in environment)',
+            },
+            username: {
+              type: 'string',
+              description: 'WordPress username (optional if set in environment)',
+            },
+            password: {
+              type: 'string',
+              description: 'WordPress application password (optional if set in environment)',
+            },
+            postId: {
+              type: 'number',
+              description: 'ID of the post to update',
+            },
+            title: {
+              type: 'string',
+              description: 'New post title (optional)',
+            },
+            content: {
+              type: 'string',
+              description: 'New post content (optional)',
+            },
+            status: {
+              type: 'string',
+              enum: ['draft', 'publish', 'private'],
+              description: 'Post status (optional)',
+            },
+          },
+          required: ['postId'],
+        },
+      },
+    ],
+  };
 });
 
-rl.on('line', async (line) => {
-  let request: JsonRpcRequest;
+// Handle tool calls
+server.setRequestHandler(CallToolRequestSchema, async (request) => {
   try {
-    request = JSON.parse(line);
-    if (request.jsonrpc !== '2.0') {
-      throw new Error('Invalid JSON-RPC version');
-    }
+    const { name, arguments: args } = request.params;
+    const result = await handleWordPressRequest(name, args || {});
+    
+    return {
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify(result, null, 2),
+        },
+      ],
+    };
   } catch (error) {
-    console.log(JSON.stringify({
-      jsonrpc: '2.0',
-      id: null,
-      error: {
-        code: -32700,
-        message: 'Parse error',
-        data: error instanceof Error ? error.message : String(error)
-      }
-    }));
-    return;
-  }
-
-  try {
-    const result = await handleWordPressRequest(request.method, request.params);
-    console.log(JSON.stringify({
-      jsonrpc: '2.0',
-      id: request.id,
-      result
-    }));
-  } catch (error) {
-    console.log(JSON.stringify({
-      jsonrpc: '2.0',
-      id: request.id,
-      error: {
-        code: -32000,
-        message: error instanceof Error ? error.message : String(error)
-      }
-    }));
+    return {
+      content: [
+        {
+          type: 'text',
+          text: `Error: ${error instanceof Error ? error.message : String(error)}`,
+        },
+      ],
+      isError: true,
+    };
   }
 });
 
-process.on('SIGINT', () => {
-  rl.close();
-  process.exit(0);
-});
+// Start the server
+async function main() {
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+  console.error('WordPress MCP server running on stdin/stdout');
+}
 
-console.error('WordPress MCP server running on stdin/stdout');
+main().catch((error) => {
+  console.error('Failed to start server:', error);
+  process.exit(1);
+});

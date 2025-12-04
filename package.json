@@ -1,13 +1,17 @@
 {
-  "name": "wordpress-server",
+  "name": "@iflow-mcp/wordpress-server",
   "version": "1.0.0",
   "type": "module",
   "main": "build/index.js",
+  "bin": {
+    "wordpress-server": "build/index.js"
+  },
   "scripts": {
     "build": "tsc",
     "start": "node build/index.js"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.24.2",
     "axios": "^1.7.9"
   },
   "devDependencies": {
